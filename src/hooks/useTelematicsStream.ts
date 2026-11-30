@@ -8,9 +8,13 @@ import {
   ReplaySession,
   SavedSessionRecord,
   DetectionThresholds,
+  CustomTelemetryInjection,
 } from '../types/telematics';
 import { INITIAL_VEHICLES } from '../data/initialVehicles';
-import { DEFAULT_DETECTION_THRESHOLDS } from '../utils/kinematics';
+import {
+  DEFAULT_DETECTION_THRESHOLDS,
+  evaluateKinematicSanity,
+} from '../utils/kinematics';
 import {
   parseTelemetryFile,
   generateSampleEldTamperTrace,
@@ -78,9 +82,14 @@ export function useTelematicsStream() {
 
   const vehiclesRef = useRef(vehicles);
   vehiclesRef.current = vehicles;
+  const slowDriftMapRef = useRef<Record<string, number>>({});
+  const thresholdsRef = useRef(thresholds);
+  thresholdsRef.current = thresholds;
 
   // Real-time telemetry generator tick
   const stepSimulation = useCallback(() => {
+    const newAlertsFromStep: IncidentAlert[] = [];
+
     setVehicles((prevVehicles) => {
       const updatedVehicles = prevVehicles.map((vehicle) => {
         const prevTelemetry = vehicle.current_telemetry;
@@ -98,19 +107,29 @@ export function useTelematicsStream() {
         let powerVolts = prevTelemetry.device.external_power_volts;
         let tamperSwitch = prevTelemetry.device.tamper_switch;
 
-        // Normal vehicle continuous realistic physics along corridor
+        const driftStep = slowDriftMapRef.current[vehicle.id];
+
+        // Normal vehicle continuous realistic physics along corridor (or slow-drift SDR spoofing)
         if (vehicle.status === 'Normal') {
-          // slight highway speed variation (85 - 98 km/h)
           wheelSpeed = Math.max(70, Math.min(105, wheelSpeed + (Math.random() * 2 - 1)));
-          gpsSpeed = wheelSpeed + (Math.random() * 0.8 - 0.4); // GPS closely tracks wheels
+          if (driftStep !== undefined) {
+            const nextStep = driftStep + 1;
+            slowDriftMapRef.current[vehicle.id] = nextStep;
+            // Gradual "boiling frog" SDR drift accelerating over consecutive ticks
+            gpsSpeed = wheelSpeed + nextStep * 11;
+            lat += 0.004 * nextStep;
+            lon += 0.005 * nextStep;
+            hdop = 1.4 + nextStep * 0.35;
+            satellites = 8;
+          } else {
+            gpsSpeed = wheelSpeed + (Math.random() * 0.8 - 0.4); // GPS closely tracks wheels
+            lat += 0.0003 + (Math.random() * 0.0001 - 0.00005);
+            lon += 0.0003 + (Math.random() * 0.0001 - 0.00005);
+            hdop = 1.0 + Math.random() * 0.3;
+            satellites = Math.floor(9 + Math.random() * 3);
+          }
           rpm = Math.round(1200 + (wheelSpeed / 100) * 300 + (Math.random() * 20 - 10));
           odometer += (wheelSpeed / 3600) * (simulation.interval_ms / 1000);
-          
-          // Realistic smooth coordinate advancement along corridor (approx 0.0004 deg per tick)
-          lat += 0.0003 + (Math.random() * 0.0001 - 0.00005);
-          lon += 0.0003 + (Math.random() * 0.0001 - 0.00005);
-          hdop = 1.0 + Math.random() * 0.3;
-          satellites = Math.floor(9 + Math.random() * 3);
           powerVolts = 13.8 + (Math.random() * 0.2 - 0.1);
         } else if (vehicle.status === 'Jammed') {
           // Truck moving fast physically, but GPS is blinded (speed 0, hdop high, 0 satellites)
@@ -118,7 +137,6 @@ export function useTelematicsStream() {
           gpsSpeed = 0.0;
           rpm = Math.round(1350 + (wheelSpeed / 100) * 250);
           odometer += (wheelSpeed / 3600) * (simulation.interval_ms / 1000);
-          // Lat/Lng frozen or slightly fluctuating noise
           hdop = 6.4 + Math.random() * 1.2;
           satellites = 0;
           powerVolts = 13.6 + (Math.random() * 0.2 - 0.1);
@@ -143,7 +161,7 @@ export function useTelematicsStream() {
           satellites = 0;
         }
 
-        const newPacket: TelemetryPacket = {
+        const draftPacket: TelemetryPacket = {
           event_id: `evt_${vehicle.id.toLowerCase()}_${Date.now().toString().slice(-6)}`,
           vehicle_id: vehicle.id,
           timestamp_utc: now,
@@ -171,26 +189,75 @@ export function useTelematicsStream() {
             is_jammed: vehicle.status === 'Jammed',
             is_spoofed: vehicle.status === 'Spoofed',
             is_power_tampered: vehicle.status === 'Disconnected',
-            is_hdop_spiked: hdop > 4.0,
+            is_hdop_spiked: hdop > thresholdsRef.current.hdopSpikeThreshold,
             is_impossible_travel: vehicle.status === 'Spoofed',
           },
           calculated_speed_delta_kmh: Math.round(Math.abs(wheelSpeed - gpsSpeed) * 10) / 10,
-          anomaly_risk_score: vehicle.status === 'Jammed' ? 94 : vehicle.status === 'Spoofed' ? 98 : vehicle.status === 'Disconnected' ? 90 : 3,
+          anomaly_risk_score:
+            vehicle.status === 'Jammed'
+              ? 94
+              : vehicle.status === 'Spoofed'
+              ? 98
+              : vehicle.status === 'Disconnected'
+              ? 90
+              : 3,
         };
 
+        let finalPacket = draftPacket;
+        let nextAlert = vehicle.last_alert;
+
+        if (driftStep !== undefined && vehicle.status === 'Normal') {
+          const evalRes = evaluateKinematicSanity(draftPacket, prevTelemetry, thresholdsRef.current);
+          if (evalRes.is_spoofed || evalRes.is_impossible_travel || evalRes.is_jammed) {
+            newStatus = evalRes.is_spoofed || evalRes.is_impossible_travel ? 'Spoofed' : 'Jammed';
+            finalPacket = {
+              ...draftPacket,
+              anomaly_flags: {
+                is_jammed: evalRes.is_jammed,
+                is_spoofed: evalRes.is_spoofed || evalRes.is_impossible_travel,
+                is_power_tampered: evalRes.is_power_tampered,
+                is_hdop_spiked: evalRes.is_hdop_spiked,
+                is_impossible_travel: evalRes.is_impossible_travel,
+              },
+              calculated_speed_delta_kmh: Math.round(evalRes.speed_delta_kmh * 10) / 10,
+              anomaly_risk_score: evalRes.risk_score,
+            };
+            delete slowDriftMapRef.current[vehicle.id];
+            if (evalRes.new_alert) {
+              const created: IncidentAlert = {
+                ...evalRes.new_alert,
+                id: `alt_drift_${vehicle.id}_${Date.now()}`,
+                vehicle_name: vehicle.name,
+                headline: `Slow-Drift SDR Spoofing Detected on ${vehicle.name}`,
+                is_acknowledged: false,
+                case_status: 'Open',
+                completed_sops: [],
+                dispatcher_notes: [],
+              };
+              nextAlert = created;
+              newAlertsFromStep.push(created);
+            }
+          }
+        }
+
         // Sliding window history (retain last 30 packets)
-        const updatedHistory = [...vehicle.history, newPacket].slice(-30);
+        const updatedHistory = [...vehicle.history, finalPacket].slice(-30);
 
         return {
           ...vehicle,
           status: newStatus,
-          current_telemetry: newPacket,
+          current_telemetry: finalPacket,
           history: updatedHistory,
+          last_alert: nextAlert,
         };
       });
 
       return updatedVehicles;
     });
+
+    if (newAlertsFromStep.length > 0) {
+      setAlerts((prev) => [...newAlertsFromStep, ...prev]);
+    }
 
     setSimulation((prev) => ({
       ...prev,
@@ -431,6 +498,7 @@ export function useTelematicsStream() {
   }, []);
 
   const resetFleet = useCallback(() => {
+    slowDriftMapRef.current = {};
     setVehicles(INITIAL_VEHICLES.map((v) => ({
       ...v,
       status: 'Normal',
@@ -561,6 +629,108 @@ export function useTelematicsStream() {
     setThresholds(DEFAULT_DETECTION_THRESHOLDS);
   }, []);
 
+  const injectCustomTelemetry = useCallback(
+    (injection: CustomTelemetryInjection) => {
+      const createdAlerts: IncidentAlert[] = [];
+
+      setVehicles((prev) =>
+        prev.map((v) => {
+          if (v.id !== injection.vehicleId) return v;
+
+          const now = new Date().toISOString();
+          const prevPacket = v.current_telemetry;
+          const draftPacket: TelemetryPacket = {
+            ...prevPacket,
+            event_id: `evt_custom_${v.id.toLowerCase()}_${Date.now().toString().slice(-6)}`,
+            timestamp_utc: now,
+            location: {
+              ...prevPacket.location,
+              latitude: prevPacket.location.latitude + injection.latOffsetDeg,
+              longitude: prevPacket.location.longitude + injection.lonOffsetDeg,
+              hdop: injection.hdop,
+              satellites_visible: injection.satellitesVisible,
+            },
+            engine: {
+              ...prevPacket.engine,
+              wheel_speed_kmh: injection.wheelSpeedKmh,
+              speed_gps_kmh: injection.gpsSpeedKmh,
+              engine_rpm: injection.engineRpm,
+              ignition_status: injection.engineRpm > 0 || injection.wheelSpeedKmh > 0 ? 'ON' : 'OFF',
+            },
+            device: {
+              ...prevPacket.device,
+              tamper_switch: injection.externalPowerVolts < thresholds.minBusVoltage,
+              external_power_volts: injection.externalPowerVolts,
+              backup_battery_pct:
+                injection.externalPowerVolts < thresholds.minBusVoltage ? 79 : 100,
+            },
+            calculated_speed_delta_kmh: Math.abs(injection.wheelSpeedKmh - injection.gpsSpeedKmh),
+          };
+
+          const evalRes = evaluateKinematicSanity(draftPacket, prevPacket, thresholds);
+          const derivedStatus: VehicleStatus = evalRes.is_power_tampered
+            ? 'Disconnected'
+            : evalRes.is_spoofed || evalRes.is_impossible_travel
+            ? 'Spoofed'
+            : evalRes.is_jammed
+            ? 'Jammed'
+            : 'Normal';
+
+          const finalPacket: TelemetryPacket = {
+            ...draftPacket,
+            anomaly_flags: {
+              is_jammed: evalRes.is_jammed,
+              is_spoofed: evalRes.is_spoofed,
+              is_power_tampered: evalRes.is_power_tampered,
+              is_hdop_spiked: evalRes.is_hdop_spiked,
+              is_impossible_travel: evalRes.is_impossible_travel,
+            },
+            calculated_speed_delta_kmh: Math.round(evalRes.speed_delta_kmh * 10) / 10,
+            anomaly_risk_score: evalRes.risk_score,
+          };
+
+          let nextAlert = v.last_alert;
+          if (evalRes.new_alert) {
+            const created: IncidentAlert = {
+              ...evalRes.new_alert,
+              id: `alt_cust_${v.id}_${Date.now()}`,
+              vehicle_name: v.name,
+              is_acknowledged: false,
+              case_status: 'Open',
+              completed_sops: [],
+              dispatcher_notes: [],
+            };
+            nextAlert = created;
+            createdAlerts.push(created);
+          }
+
+          return {
+            ...v,
+            status: derivedStatus,
+            current_telemetry: finalPacket,
+            history: [...v.history, finalPacket].slice(-30),
+            last_alert: nextAlert,
+          };
+        })
+      );
+
+      if (createdAlerts.length > 0) {
+        setAlerts((prev) => [...createdAlerts, ...prev]);
+      }
+    },
+    [thresholds]
+  );
+
+  const simulateSlowDriftSpoof = useCallback((targetVehicleId?: string) => {
+    const candidates = vehiclesRef.current.filter((v) => v.status === 'Normal');
+    const target = targetVehicleId
+      ? vehiclesRef.current.find((v) => v.id === targetVehicleId)
+      : candidates[0] || vehiclesRef.current[0];
+
+    if (!target) return;
+    slowDriftMapRef.current[target.id] = 1;
+  }, []);
+
   const activeVehicles = replaySession
     ? replaySession.frames[replayFrameIndex]?.vehicles ?? vehicles
     : vehicles;
@@ -582,6 +752,8 @@ export function useTelematicsStream() {
     simulateJammingAttack,
     simulateSpoofingAttack,
     simulatePowerTamper,
+    simulateSlowDriftSpoof,
+    injectCustomTelemetry,
     resetFleet,
     toggleStreaming,
     setIntervalSpeed,

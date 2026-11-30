@@ -113,6 +113,18 @@ export interface DetectionThresholds {
   minBusVoltage: number;
 }
 
+export interface CustomTelemetryInjection {
+  vehicleId: string;
+  wheelSpeedKmh: number;
+  gpsSpeedKmh: number;
+  engineRpm: number;
+  satellitesVisible: number;
+  hdop: number;
+  externalPowerVolts: number;
+  latOffsetDeg: number;
+  lonOffsetDeg: number;
+}
+
 export interface ReplayFrame {
   frame_index: number;
   timestamp_utc: string;

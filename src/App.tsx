@@ -23,10 +23,15 @@ export function App() {
     simulateJammingAttack,
     simulateSpoofingAttack,
     simulatePowerTamper,
+    simulateSlowDriftSpoof,
+    injectCustomTelemetry,
     resetFleet,
     toggleStreaming,
     setIntervalSpeed,
     acknowledgeAlert,
+    thresholds,
+    setThresholds,
+    resetThresholds,
     replaySession,
     replayFrameIndex,
     setReplayFrameIndex,
@@ -160,6 +165,13 @@ export function App() {
           <>
             {/* Attack Simulator & Filter Lab (rendered on operational tabs) */}
             <ControlPanel
+              vehicles={vehicles}
+              thresholds={thresholds}
+              onUpdateThresholds={setThresholds}
+              onResetThresholds={resetThresholds}
+              onInjectCustomTelemetry={injectCustomTelemetry}
+              onSimulateSlowDrift={simulateSlowDriftSpoof}
+              isReplayMode={Boolean(replaySession)}
               onSimulateJamming={() => simulateJammingAttack()}
               onSimulateSpoofing={() => simulateSpoofingAttack()}
               onSimulatePowerTamper={() => simulatePowerTamper()}

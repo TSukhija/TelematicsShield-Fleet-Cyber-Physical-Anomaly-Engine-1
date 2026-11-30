@@ -1,8 +1,21 @@
-import React from 'react';
-import { Zap, Navigation, PowerOff, RotateCcw, Search, Filter } from 'lucide-react';
-import { VehicleStatus } from '../../types/telematics';
+import React, { useState } from 'react';
+import { Zap, Navigation, PowerOff, RotateCcw, Search, Filter, Sliders } from 'lucide-react';
+import {
+  VehicleStatus,
+  Vehicle,
+  DetectionThresholds,
+  CustomTelemetryInjection,
+} from '../../types/telematics';
+import { CustomTelemetryLab } from './CustomTelemetryLab';
 
 interface ControlPanelProps {
+  vehicles: Vehicle[];
+  thresholds: DetectionThresholds;
+  onUpdateThresholds: (next: DetectionThresholds) => void;
+  onResetThresholds: () => void;
+  onInjectCustomTelemetry: (injection: CustomTelemetryInjection) => void;
+  onSimulateSlowDrift: (vehicleId: string) => void;
+  isReplayMode?: boolean;
   onSimulateJamming: () => void;
   onSimulateSpoofing: () => void;
   onSimulatePowerTamper: () => void;
@@ -14,6 +27,13 @@ interface ControlPanelProps {
 }
 
 export const ControlPanel: React.FC<ControlPanelProps> = ({
+  vehicles,
+  thresholds,
+  onUpdateThresholds,
+  onResetThresholds,
+  onInjectCustomTelemetry,
+  onSimulateSlowDrift,
+  isReplayMode = false,
   onSimulateJamming,
   onSimulateSpoofing,
   onSimulatePowerTamper,
@@ -23,6 +43,7 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
   statusFilter,
   onStatusFilterChange,
 }) => {
+  const [showCustomLab, setShowCustomLab] = useState(false);
   return (
     <div className="bg-editorial-surface p-5 rounded-3xl border border-editorial-border shadow-soft-sm mb-6">
       {/* Top row: Section title and Threat Simulator Action Buttons */}
@@ -82,6 +103,20 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
             <RotateCcw className="w-3.5 h-3.5" />
             <span>Reset Baseline</span>
           </button>
+
+          {/* Toggle Custom Injector & Thresholds Lab */}
+          <button
+            type="button"
+            onClick={() => setShowCustomLab((prev) => !prev)}
+            className={`flex items-center space-x-2 px-3.5 py-2 rounded-2xl text-xs font-semibold transition-all shadow-soft-xs border ${
+              showCustomLab
+                ? 'bg-editorial-ink text-editorial-surface border-editorial-ink'
+                : 'bg-sage-50 hover:bg-sage-100 text-sage-800 border-sage-200'
+            }`}
+          >
+            <Sliders className="w-3.5 h-3.5" />
+            <span>Custom Lab & Thresholds</span>
+          </button>
         </div>
       </div>
 
@@ -122,6 +157,19 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
           ))}
         </div>
       </div>
+
+      {/* Expandable Custom Telemetry Injector & Threshold Lab */}
+      {showCustomLab && (
+        <CustomTelemetryLab
+          vehicles={vehicles}
+          thresholds={thresholds}
+          onUpdateThresholds={onUpdateThresholds}
+          onResetThresholds={onResetThresholds}
+          onInjectCustomTelemetry={onInjectCustomTelemetry}
+          onSimulateSlowDrift={onSimulateSlowDrift}
+          disabled={isReplayMode}
+        />
+      )}
     </div>
   );
 };
