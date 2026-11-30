@@ -125,7 +125,7 @@ export const CustomTelemetryLab: React.FC<CustomTelemetryLabProps> = ({
               type="number"
               min={0}
               max={3000}
-              step={50}
+              step={10}
               value={engineRpm}
               onChange={(e) => setEngineRpm(Number(e.target.value))}
               className="bg-editorial-surface px-2.5 py-1.5 rounded-xl border border-editorial-border font-mono text-editorial-ink"

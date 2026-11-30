@@ -3,6 +3,10 @@
 @tailwind utilities;
 
 @layer base {
+  html {
+    scroll-padding-top: 6rem;
+  }
+
   body {
     background-color: #FAF8F5;
     color: #23211E;
@@ -64,6 +68,10 @@
   background-color: #F5F2EC !important;
   font-family: 'Plus Jakarta Sans', sans-serif !important;
   border-radius: 1.5rem !important;
+}
+
+.leaflet-tile-pane {
+  filter: saturate(0.58) sepia(0.12) contrast(0.95) brightness(1.02);
 }
 
 .leaflet-popup-content-wrapper {

@@ -165,10 +165,10 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
           scrollWheelZoom={true}
           style={{ height: '100%', width: '100%' }}
         >
-          {/* Warm, Muted CartoDB Positron Map Tiles matching the soft organic theme */}
+          {/* OpenStreetMap Standard Tiles (no API key required) */}
           <TileLayer
-            attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions">CARTO</a>'
-            url="https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png"
+            attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
+            url="https://tile.openstreetmap.org/{z}/{x}/{y}.png"
           />
 
           <MapRecenter center={mapCenter} />
