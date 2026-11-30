@@ -150,3 +150,28 @@ export interface SavedSessionRecord {
   active_threats: number;
   session: ReplaySession;
 }
+
+export type WebhookChannel = 'Slack' | 'Microsoft Teams' | 'PagerDuty' | 'Custom Webhook';
+
+export interface WebhookRule {
+  id: string;
+  name: string;
+  channel: WebhookChannel;
+  endpoint_url: string;
+  enabled: boolean;
+  min_severity: ThreatSeverity;
+  min_cargo_value_usd: number;
+  live_post: boolean;
+}
+
+export interface WebhookDeliveryLog {
+  id: string;
+  rule_id: string;
+  rule_name: string;
+  channel: WebhookChannel;
+  vehicle_id: string;
+  alert_headline: string;
+  timestamp_utc: string;
+  status: 'simulated' | 'dispatched' | 'failed';
+  payload_preview: string;
+}

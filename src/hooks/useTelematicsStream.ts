@@ -10,6 +10,8 @@ import {
   DetectionThresholds,
   CustomTelemetryInjection,
   CaseStatus,
+  WebhookRule,
+  WebhookDeliveryLog,
 } from '../types/telematics';
 import { INITIAL_VEHICLES } from '../data/initialVehicles';
 import {
@@ -23,6 +25,11 @@ import {
   saveSessionRecordToStorage,
   deleteSavedSessionFromStorage,
 } from '../utils/telemetryImport';
+import {
+  loadWebhookRulesFromStorage,
+  saveWebhookRulesToStorage,
+  createWebhookDeliveryLogs,
+} from '../utils/webhookRouter';
 
 export function useTelematicsStream() {
   const [vehicles, setVehicles] = useState<Vehicle[]>(() => INITIAL_VEHICLES);
@@ -80,12 +87,21 @@ export function useTelematicsStream() {
   const [savedSessions, setSavedSessions] = useState<SavedSessionRecord[]>(() =>
     loadSavedSessionsFromStorage()
   );
+  const [webhookRules, setWebhookRules] = useState<WebhookRule[]>(() =>
+    loadWebhookRulesFromStorage()
+  );
+  const [webhookLogs, setWebhookLogs] = useState<WebhookDeliveryLog[]>([]);
 
   const vehiclesRef = useRef(vehicles);
   vehiclesRef.current = vehicles;
   const slowDriftMapRef = useRef<Record<string, number>>({});
   const thresholdsRef = useRef(thresholds);
   thresholdsRef.current = thresholds;
+  const webhookRulesRef = useRef(webhookRules);
+  webhookRulesRef.current = webhookRules;
+  const dispatchedAlertIdsRef = useRef<Set<string>>(
+    new Set(['alt_init_jam_409', 'alt_init_spf_812'])
+  );
 
   // Real-time telemetry generator tick
   const stepSimulation = useCallback(() => {
@@ -805,6 +821,100 @@ export function useTelematicsStream() {
     slowDriftMapRef.current[target.id] = 1;
   }, []);
 
+  // Automatically route new live alerts through enabled webhook rules
+  useEffect(() => {
+    if (replaySession) return;
+    const newLogs: WebhookDeliveryLog[] = [];
+
+    for (const alert of alerts) {
+      if (dispatchedAlertIdsRef.current.has(alert.id)) continue;
+      dispatchedAlertIdsRef.current.add(alert.id);
+      const vehicle = vehiclesRef.current.find((v) => v.id === alert.vehicle_id);
+      if (!vehicle) continue;
+
+      const logs = createWebhookDeliveryLogs(
+        alert,
+        vehicle,
+        webhookRulesRef.current,
+        (logId, finalStatus) => {
+          setWebhookLogs((prev) =>
+            prev.map((l) => (l.id === logId ? { ...l, status: finalStatus } : l))
+          );
+        }
+      );
+      newLogs.push(...logs);
+    }
+
+    if (newLogs.length > 0) {
+      setWebhookLogs((prev) => [...newLogs, ...prev].slice(0, 50));
+    }
+  }, [alerts, replaySession]);
+
+  const addWebhookRule = useCallback((rule: Omit<WebhookRule, 'id'>) => {
+    const newRule: WebhookRule = {
+      ...rule,
+      id: `wh_${Date.now()}`,
+    };
+    setWebhookRules((prev) => {
+      const next = [newRule, ...prev];
+      saveWebhookRulesToStorage(next);
+      return next;
+    });
+  }, []);
+
+  const toggleWebhookRule = useCallback((ruleId: string) => {
+    setWebhookRules((prev) => {
+      const next = prev.map((r) => (r.id === ruleId ? { ...r, enabled: !r.enabled } : r));
+      saveWebhookRulesToStorage(next);
+      return next;
+    });
+  }, []);
+
+  const deleteWebhookRule = useCallback((ruleId: string) => {
+    setWebhookRules((prev) => {
+      const next = prev.filter((r) => r.id !== ruleId);
+      saveWebhookRulesToStorage(next);
+      return next;
+    });
+  }, []);
+
+  const sendTestWebhook = useCallback((ruleId: string) => {
+    const rule = webhookRulesRef.current.find((r) => r.id === ruleId);
+    if (!rule) return;
+    const sampleVehicle =
+      vehiclesRef.current.find((v) => v.status !== 'Normal') || vehiclesRef.current[0];
+    if (!sampleVehicle) return;
+
+    const testAlert: IncidentAlert = {
+      id: `alt_test_${Date.now()}`,
+      vehicle_id: sampleVehicle.id,
+      vehicle_name: sampleVehicle.name,
+      timestamp_utc: new Date().toISOString(),
+      threat_type: 'GPS Jamming',
+      severity: rule.min_severity,
+      headline: `[TEST] Webhook Verification for ${sampleVehicle.name}`,
+      physical_evidence: 'Synthetic test payload verifying Slack/Teams/PagerDuty routing rule.',
+      kinematic_delta: 'Delta: 95.0 km/h | HDOP: 6.4 | Satellites: 0',
+      sop_actions: ['Confirm webhook endpoint connectivity and alert formatting.'],
+      is_acknowledged: false,
+    };
+
+    const logs = createWebhookDeliveryLogs(
+      testAlert,
+      { ...sampleVehicle, cargo_value_usd: Math.max(sampleVehicle.cargo_value_usd, rule.min_cargo_value_usd) },
+      [{ ...rule, enabled: true }],
+      (logId, finalStatus) => {
+        setWebhookLogs((prev) =>
+          prev.map((l) => (l.id === logId ? { ...l, status: finalStatus } : l))
+        );
+      }
+    );
+
+    if (logs.length > 0) {
+      setWebhookLogs((prev) => [...logs, ...prev].slice(0, 50));
+    }
+  }, []);
+
   const activeVehicles = replaySession
     ? replaySession.frames[replayFrameIndex]?.vehicles ?? vehicles
     : vehicles;
@@ -852,5 +962,11 @@ export function useTelematicsStream() {
     loadSavedSnapshot,
     deleteSavedSnapshot,
     exitReplayMode,
+    webhookRules,
+    webhookLogs,
+    addWebhookRule,
+    toggleWebhookRule,
+    deleteWebhookRule,
+    sendTestWebhook,
   };
 }

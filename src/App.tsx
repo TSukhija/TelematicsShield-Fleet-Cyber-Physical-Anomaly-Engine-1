@@ -9,8 +9,9 @@ import { TacticalMap } from './components/map/TacticalMap';
 import { IncidentFeed } from './components/incidents/IncidentFeed';
 import { ForensicInspectorModal } from './components/inspector/ForensicInspectorModal';
 import { AboutPage } from './components/about/AboutPage';
+import { RiskAndWebhooksPanel } from './components/analytics/RiskAndWebhooksPanel';
 import { VehicleStatus, Vehicle } from './types/telematics';
-import { LayoutGrid, Map as MapIcon, ShieldAlert, BookOpen, Layers } from 'lucide-react';
+import { LayoutGrid, Map as MapIcon, ShieldAlert, BookOpen, Layers, BarChart3 } from 'lucide-react';
 
 export function App() {
   const {
@@ -49,9 +50,15 @@ export function App() {
     loadSavedSnapshot,
     deleteSavedSnapshot,
     exitReplayMode,
+    webhookRules,
+    webhookLogs,
+    addWebhookRule,
+    toggleWebhookRule,
+    deleteWebhookRule,
+    sendTestWebhook,
   } = useTelematicsStream();
 
-  const [activeTab, setActiveTab] = useState<'grid' | 'map' | 'incidents' | 'about'>('grid');
+  const [activeTab, setActiveTab] = useState<'grid' | 'map' | 'incidents' | 'analytics' | 'about'>('grid');
   const [searchTerm, setSearchTerm] = useState<string>('');
   const [statusFilter, setStatusFilter] = useState<VehicleStatus | 'All'>('All');
 
@@ -140,6 +147,18 @@ export function App() {
             >
               <ShieldAlert className="w-3.5 h-3.5 text-terracotta-600" />
               <span>Incident Feed ({alerts.filter((a) => !a.is_acknowledged).length})</span>
+            </button>
+
+            <button
+              onClick={() => setActiveTab('analytics')}
+              className={`flex items-center space-x-2 px-4 py-2 rounded-xl text-xs font-semibold transition-all ${
+                activeTab === 'analytics'
+                  ? 'bg-editorial-surface text-editorial-ink shadow-soft-xs'
+                  : 'text-editorial-ink-secondary hover:text-editorial-ink'
+              }`}
+            >
+              <BarChart3 className="w-3.5 h-3.5 text-ochre-600" />
+              <span>Risk & Webhooks ({webhookLogs.length})</span>
             </button>
 
             <button
@@ -233,6 +252,19 @@ export function App() {
                 onUpdateCaseStatus={updateAlertCaseStatus}
                 onToggleSopStep={toggleAlertSopStep}
                 onAddDispatcherNote={addAlertDispatcherNote}
+              />
+            )}
+
+            {activeTab === 'analytics' && (
+              <RiskAndWebhooksPanel
+                vehicles={vehicles}
+                alerts={alerts}
+                webhookRules={webhookRules}
+                webhookLogs={webhookLogs}
+                onAddRule={addWebhookRule}
+                onToggleRule={toggleWebhookRule}
+                onDeleteRule={deleteWebhookRule}
+                onSendTestWebhook={sendTestWebhook}
               />
             )}
           </>
