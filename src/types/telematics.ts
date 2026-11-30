@@ -60,6 +60,15 @@ export interface Vehicle {
   last_alert?: IncidentAlert;
 }
 
+export type CaseStatus = 'Open' | 'Investigating' | 'Escalated' | 'Resolved';
+
+export interface DispatcherNote {
+  id: string;
+  timestamp_utc: string;
+  author: string;
+  text: string;
+}
+
 export interface IncidentAlert {
   id: string;
   vehicle_id: string;
@@ -73,6 +82,9 @@ export interface IncidentAlert {
   sop_actions: string[];
   llm_analysis?: string;
   is_acknowledged: boolean;
+  case_status?: CaseStatus;
+  completed_sops?: number[];
+  dispatcher_notes?: DispatcherNote[];
 }
 
 export interface FleetMetricsData {
@@ -91,4 +103,38 @@ export interface SimulationState {
   interval_ms: number;
   tick_count: number;
   last_tick_time: string;
+}
+
+export interface DetectionThresholds {
+  jammingDeltaKmh: number;
+  jammingMinRpm: number;
+  spoofingMaxSpeedKmh: number;
+  hdopSpikeThreshold: number;
+  minBusVoltage: number;
+}
+
+export interface ReplayFrame {
+  frame_index: number;
+  timestamp_utc: string;
+  vehicles: Vehicle[];
+  alerts: IncidentAlert[];
+  has_anomaly: boolean;
+}
+
+export interface ReplaySession {
+  id: string;
+  name: string;
+  source_type: 'csv' | 'json' | 'sample' | 'snapshot';
+  created_at: string;
+  frames: ReplayFrame[];
+  total_packets_parsed: number;
+}
+
+export interface SavedSessionRecord {
+  id: string;
+  name: string;
+  saved_at: string;
+  vehicle_count: number;
+  active_threats: number;
+  session: ReplaySession;
 }

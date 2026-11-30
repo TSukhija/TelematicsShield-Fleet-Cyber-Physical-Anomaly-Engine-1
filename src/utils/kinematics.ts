@@ -1,4 +1,12 @@
-import { TelemetryPacket, IncidentAlert } from '../types/telematics';
+import { TelemetryPacket, IncidentAlert, DetectionThresholds } from '../types/telematics';
+
+export const DEFAULT_DETECTION_THRESHOLDS: DetectionThresholds = {
+  jammingDeltaKmh: 25,
+  jammingMinRpm: 800,
+  spoofingMaxSpeedKmh: 140,
+  hdopSpikeThreshold: 4.5,
+  minBusVoltage: 8.0,
+};
 
 /**
  * Calculates Haversine distance between two lat/long points in kilometers
@@ -27,7 +35,8 @@ export function calculateHaversineDistanceKm(
  */
 export function evaluateKinematicSanity(
   current: TelemetryPacket,
-  previous?: TelemetryPacket
+  previous?: TelemetryPacket,
+  thresholds: DetectionThresholds = DEFAULT_DETECTION_THRESHOLDS
 ): {
   is_jammed: boolean;
   is_spoofed: boolean;
@@ -50,23 +59,26 @@ export function evaluateKinematicSanity(
   let is_impossible_travel = false;
   let risk_score = 0;
 
-  // 1. GPS Jamming Detection: Wheel speed indicates highway velocity but GPS receiver is frozen or 0
-  if (wheelSpeed > 35 && gpsSpeed < 5 && rpm > 900) {
+  // 1. GPS Jamming Detection: Wheel speed indicates highway velocity but GPS receiver is frozen or diverges
+  if (wheelSpeed > 35 && gpsSpeed < 5 && rpm > thresholds.jammingMinRpm) {
     is_jammed = true;
     risk_score = Math.max(risk_score, 92);
-  } else if (speedDelta > 25 && rpm > 800) {
+  } else if (speedDelta > thresholds.jammingDeltaKmh && rpm > thresholds.jammingMinRpm) {
     is_jammed = true;
     risk_score = Math.max(risk_score, 78);
   }
 
   // 2. Dilution of Precision & Satellite Collapse
-  if (current.location.hdop > 4.5 || (current.location.satellites_visible === 0 && wheelSpeed > 10)) {
+  if (
+    current.location.hdop > thresholds.hdopSpikeThreshold ||
+    (current.location.satellites_visible === 0 && wheelSpeed > 10)
+  ) {
     is_hdop_spiked = true;
     risk_score = Math.max(risk_score, 65);
   }
 
   // 3. Power Tampering / Port Disconnect Detection
-  if (current.device.external_power_volts < 8.0 && current.engine.ignition_status === 'ON') {
+  if (current.device.external_power_volts < thresholds.minBusVoltage && current.engine.ignition_status === 'ON') {
     is_power_tampered = true;
     risk_score = Math.max(risk_score, 95);
   }
@@ -89,7 +101,7 @@ export function evaluateKinematicSanity(
     const impliedSpeedKmh = distanceKm / deltaHours;
 
     // Commercial Class 8 trucks have speed governors (max ~110-120 km/h)
-    if (impliedSpeedKmh > 140 && distanceKm > 10) {
+    if (impliedSpeedKmh > thresholds.spoofingMaxSpeedKmh && distanceKm > 5) {
       is_impossible_travel = true;
       is_spoofed = true;
       risk_score = Math.max(risk_score, 98);

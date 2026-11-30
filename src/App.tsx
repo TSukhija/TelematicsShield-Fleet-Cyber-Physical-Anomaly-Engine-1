@@ -3,6 +3,7 @@ import { useTelematicsStream } from './hooks/useTelematicsStream';
 import { Header } from './components/common/Header';
 import { FleetMetrics } from './components/analytics/FleetMetrics';
 import { ControlPanel } from './components/dashboard/ControlPanel';
+import { ReplayImportBar } from './components/dashboard/ReplayImportBar';
 import { FleetGrid } from './components/dashboard/FleetGrid';
 import { TacticalMap } from './components/map/TacticalMap';
 import { IncidentFeed } from './components/incidents/IncidentFeed';
@@ -26,6 +27,20 @@ export function App() {
     toggleStreaming,
     setIntervalSpeed,
     acknowledgeAlert,
+    replaySession,
+    replayFrameIndex,
+    setReplayFrameIndex,
+    isReplayPlaying,
+    toggleReplayPlayback,
+    replayError,
+    setReplayError,
+    savedSessions,
+    importTelemetryFile,
+    loadSampleReplay,
+    saveCurrentSnapshot,
+    loadSavedSnapshot,
+    deleteSavedSnapshot,
+    exitReplayMode,
   } = useTelematicsStream();
 
   const [activeTab, setActiveTab] = useState<'grid' | 'map' | 'incidents' | 'about'>('grid');
@@ -153,6 +168,24 @@ export function App() {
               onSearchChange={setSearchTerm}
               statusFilter={statusFilter}
               onStatusFilterChange={setStatusFilter}
+            />
+
+            {/* Telemetry Log Ingestion, Replay Scrubber & Saved Snapshots */}
+            <ReplayImportBar
+              replaySession={replaySession}
+              replayFrameIndex={replayFrameIndex}
+              isReplayPlaying={isReplayPlaying}
+              replayError={replayError}
+              savedSessions={savedSessions}
+              onImportFile={importTelemetryFile}
+              onLoadSample={loadSampleReplay}
+              onSaveSnapshot={saveCurrentSnapshot}
+              onLoadSavedSnapshot={loadSavedSnapshot}
+              onDeleteSavedSnapshot={deleteSavedSnapshot}
+              onExitReplay={exitReplayMode}
+              onChangeFrame={setReplayFrameIndex}
+              onTogglePlay={toggleReplayPlayback}
+              onDismissError={() => setReplayError(null)}
             />
 
             {activeTab === 'grid' && (

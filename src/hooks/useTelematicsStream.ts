@@ -1,6 +1,23 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { Vehicle, TelemetryPacket, IncidentAlert, SimulationState, VehicleStatus } from '../types/telematics';
+import {
+  Vehicle,
+  TelemetryPacket,
+  IncidentAlert,
+  SimulationState,
+  VehicleStatus,
+  ReplaySession,
+  SavedSessionRecord,
+  DetectionThresholds,
+} from '../types/telematics';
 import { INITIAL_VEHICLES } from '../data/initialVehicles';
+import { DEFAULT_DETECTION_THRESHOLDS } from '../utils/kinematics';
+import {
+  parseTelemetryFile,
+  generateSampleEldTamperTrace,
+  loadSavedSessionsFromStorage,
+  saveSessionRecordToStorage,
+  deleteSavedSessionFromStorage,
+} from '../utils/telemetryImport';
 
 export function useTelematicsStream() {
   const [vehicles, setVehicles] = useState<Vehicle[]>(() => INITIAL_VEHICLES);
@@ -50,6 +67,14 @@ export function useTelematicsStream() {
   });
 
   const [selectedVehicleId, setSelectedVehicleId] = useState<string | null>(null);
+  const [thresholds, setThresholds] = useState<DetectionThresholds>(DEFAULT_DETECTION_THRESHOLDS);
+  const [replaySession, setReplaySession] = useState<ReplaySession | null>(null);
+  const [replayFrameIndex, setReplayFrameIndex] = useState<number>(0);
+  const [isReplayPlaying, setIsReplayPlaying] = useState<boolean>(false);
+  const [replayError, setReplayError] = useState<string | null>(null);
+  const [savedSessions, setSavedSessions] = useState<SavedSessionRecord[]>(() =>
+    loadSavedSessionsFromStorage()
+  );
 
   const vehiclesRef = useRef(vehicles);
   vehiclesRef.current = vehicles;
@@ -174,16 +199,34 @@ export function useTelematicsStream() {
     }));
   }, [simulation.interval_ms]);
 
-  // Interval timer for live telematics stream
+  // Interval timer for live telematics stream (paused automatically during Replay Mode)
   useEffect(() => {
-    if (!simulation.is_streaming) return;
+    if (!simulation.is_streaming || replaySession) return;
 
     const timer = setInterval(() => {
       stepSimulation();
     }, simulation.interval_ms);
 
     return () => clearInterval(timer);
-  }, [simulation.is_streaming, simulation.interval_ms, stepSimulation]);
+  }, [simulation.is_streaming, simulation.interval_ms, stepSimulation, replaySession]);
+
+  // Playback timer for Replay Mode
+  useEffect(() => {
+    if (!replaySession || !isReplayPlaying) return;
+    if (replaySession.frames.length <= 1) return;
+
+    const timer = setInterval(() => {
+      setReplayFrameIndex((prev) => {
+        if (prev + 1 >= replaySession.frames.length) {
+          setIsReplayPlaying(false);
+          return prev;
+        }
+        return prev + 1;
+      });
+    }, Math.max(450, Math.round(simulation.interval_ms / 2)));
+
+    return () => clearInterval(timer);
+  }, [replaySession, isReplayPlaying, simulation.interval_ms]);
 
   // Attack Simulators
   const simulateJammingAttack = useCallback((targetVehicleId?: string) => {
@@ -435,13 +478,102 @@ export function useTelematicsStream() {
     setAlerts((prev) =>
       prev.map((a) => (a.id === alertId ? { ...a, is_acknowledged: true } : a))
     );
+    setReplaySession((prevSession) => {
+      if (!prevSession) return prevSession;
+      return {
+        ...prevSession,
+        frames: prevSession.frames.map((frame) => ({
+          ...frame,
+          alerts: frame.alerts.map((a) =>
+            a.id === alertId ? { ...a, is_acknowledged: true } : a
+          ),
+        })),
+      };
+    });
   }, []);
 
-  const selectedVehicle = vehicles.find((v) => v.id === selectedVehicleId) || null;
+  const importTelemetryFile = useCallback(
+    (fileName: string, content: string) => {
+      try {
+        setReplayError(null);
+        const session = parseTelemetryFile(fileName, content, INITIAL_VEHICLES, thresholds);
+        setReplaySession(session);
+        setReplayFrameIndex(0);
+        setIsReplayPlaying(session.frames.length > 1);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Unable to parse telemetry file.';
+        setReplayError(msg);
+      }
+    },
+    [thresholds]
+  );
+
+  const loadSampleReplay = useCallback(() => {
+    setReplayError(null);
+    const session = generateSampleEldTamperTrace(INITIAL_VEHICLES, thresholds);
+    setReplaySession(session);
+    setReplayFrameIndex(0);
+    setIsReplayPlaying(true);
+  }, [thresholds]);
+
+  const saveCurrentSnapshot = useCallback(
+    (customName?: string) => {
+      const label =
+        customName?.trim() ||
+        `Fleet Snapshot (${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })})`;
+      const next = saveSessionRecordToStorage(label, vehiclesRef.current, alerts);
+      setSavedSessions(next);
+    },
+    [alerts]
+  );
+
+  const loadSavedSnapshot = useCallback((recordId: string) => {
+    const found = savedSessions.find((s) => s.id === recordId);
+    if (!found) return;
+    setReplayError(null);
+    setReplaySession(found.session);
+    setReplayFrameIndex(0);
+    setIsReplayPlaying(false);
+  }, [savedSessions]);
+
+  const deleteSavedSnapshot = useCallback((recordId: string) => {
+    const next = deleteSavedSessionFromStorage(recordId);
+    setSavedSessions(next);
+  }, []);
+
+  const exitReplayMode = useCallback(() => {
+    setReplaySession(null);
+    setReplayFrameIndex(0);
+    setIsReplayPlaying(false);
+    setReplayError(null);
+  }, []);
+
+  const toggleReplayPlayback = useCallback(() => {
+    setIsReplayPlaying((prev) => {
+      if (!prev && replaySession && replayFrameIndex >= replaySession.frames.length - 1) {
+        setReplayFrameIndex(0);
+      }
+      return !prev;
+    });
+  }, [replaySession, replayFrameIndex]);
+
+  const resetThresholds = useCallback(() => {
+    setThresholds(DEFAULT_DETECTION_THRESHOLDS);
+  }, []);
+
+  const activeVehicles = replaySession
+    ? replaySession.frames[replayFrameIndex]?.vehicles ?? vehicles
+    : vehicles;
+
+  const activeAlerts = replaySession
+    ? replaySession.frames[replayFrameIndex]?.alerts ?? alerts
+    : alerts;
+
+  const selectedVehicle = activeVehicles.find((v) => v.id === selectedVehicleId) || null;
 
   return {
-    vehicles,
-    alerts,
+    vehicles: activeVehicles,
+    alerts: activeAlerts,
     simulation,
     selectedVehicle,
     selectedVehicleId,
@@ -454,5 +586,22 @@ export function useTelematicsStream() {
     toggleStreaming,
     setIntervalSpeed,
     acknowledgeAlert,
+    thresholds,
+    setThresholds,
+    resetThresholds,
+    replaySession,
+    replayFrameIndex,
+    setReplayFrameIndex,
+    isReplayPlaying,
+    toggleReplayPlayback,
+    replayError,
+    setReplayError,
+    savedSessions,
+    importTelemetryFile,
+    loadSampleReplay,
+    saveCurrentSnapshot,
+    loadSavedSnapshot,
+    deleteSavedSnapshot,
+    exitReplayMode,
   };
 }

@@ -91,6 +91,8 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
         <div className="relative w-full sm:w-80">
           <Search className="w-4 h-4 text-editorial-ink-muted absolute left-3.5 top-1/2 -translate-y-1/2" />
           <input
+            id="fleet-search-input"
+            name="fleetSearch"
             type="text"
             placeholder="Search Vehicle ID, VIN, Driver, Cargo..."
             value={searchTerm}
