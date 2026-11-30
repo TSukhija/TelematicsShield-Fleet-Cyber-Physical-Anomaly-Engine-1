@@ -1,8 +1,18 @@
 import React, { useEffect, useState } from 'react';
-import { MapContainer, TileLayer, Marker, Popup, CircleMarker, useMap } from 'react-leaflet';
+import {
+  MapContainer,
+  TileLayer,
+  Marker,
+  Popup,
+  CircleMarker,
+  Polyline,
+  Tooltip,
+  useMap,
+} from 'react-leaflet';
 import L from 'leaflet';
 import { Vehicle } from '../../types/telematics';
-import { ChevronRight } from 'lucide-react';
+import { ChevronRight, Route, Compass, ShieldAlert } from 'lucide-react';
+import { CORRIDOR_GEOFENCES, analyzeVehicleTrails } from '../../utils/geofences';
 
 interface TacticalMapProps {
   vehicles: Vehicle[];
@@ -51,6 +61,9 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
   selectedVehicleId,
 }) => {
   const [mapCenter, setMapCenter] = useState<[number, number]>([39.8283, -88.5795]); // US Midwest Logistics Hub
+  const [showCorridors, setShowCorridors] = useState(true);
+  const [showTrails, setShowTrails] = useState(true);
+  const [showDeadReckoning, setShowDeadReckoning] = useState(true);
 
   const selectedVehicle = vehicles.find((v) => v.id === selectedVehicleId);
 
@@ -63,28 +76,72 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
     }
   }, [selectedVehicle]);
 
+  const trailAnalyses = vehicles.map((v) => ({
+    vehicle: v,
+    analysis: analyzeVehicleTrails(v),
+  }));
+
   const anomalyCount = vehicles.filter((v) => v.status !== 'Normal').length;
+  const geofenceBreachCount = trailAnalyses.filter((item) => item.analysis.isGeofenceBreached).length;
 
   return (
     <div className="bg-editorial-surface rounded-3xl border border-editorial-border p-4 shadow-soft-sm relative overflow-hidden mb-6">
       {/* Map Overlay Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-3 pb-3 border-b border-editorial-border-subtle">
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 mb-3 pb-3 border-b border-editorial-border-subtle">
         <div>
           <div className="flex items-center space-x-2">
             <h3 className="font-serif font-bold text-lg text-editorial-ink">
               Geospatial Fleet Tracking & Anomaly Radar
             </h3>
             <span className="text-[11px] font-mono px-2 py-0.5 rounded-full bg-editorial-surface-warm text-editorial-ink-secondary border border-editorial-border">
-              Live GIS Fix
+              Dead-Reckoning & Geofence
             </span>
           </div>
           <p className="text-xs text-editorial-ink-secondary">
-            Tracking commercial carriers across I-70, I-80, I-95, and I-65 logistics transit corridors.
+            Comparing reported GNSS breadcrumbs against J1939 physical dead-reckoning & authorized highway corridors.
           </p>
         </div>
 
-        {/* Tactical Legend */}
+        {/* Layer Toggles & Tactical Legend */}
         <div className="flex flex-wrap items-center gap-2 text-xs">
+          <button
+            type="button"
+            onClick={() => setShowCorridors((prev) => !prev)}
+            className={`flex items-center space-x-1 px-2.5 py-1 rounded-full border transition-colors ${
+              showCorridors
+                ? 'bg-editorial-ink text-editorial-surface border-editorial-ink font-semibold'
+                : 'bg-editorial-surface-warm text-editorial-ink-secondary border-editorial-border'
+            }`}
+          >
+            <Route className="w-3 h-3" />
+            <span>Corridors</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setShowTrails((prev) => !prev)}
+            className={`flex items-center space-x-1 px-2.5 py-1 rounded-full border transition-colors ${
+              showTrails
+                ? 'bg-editorial-ink text-editorial-surface border-editorial-ink font-semibold'
+                : 'bg-editorial-surface-warm text-editorial-ink-secondary border-editorial-border'
+            }`}
+          >
+            <span>Breadcrumbs</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setShowDeadReckoning((prev) => !prev)}
+            className={`flex items-center space-x-1 px-2.5 py-1 rounded-full border transition-colors ${
+              showDeadReckoning
+                ? 'bg-sage-700 text-editorial-surface border-sage-700 font-semibold'
+                : 'bg-editorial-surface-warm text-editorial-ink-secondary border-editorial-border'
+            }`}
+          >
+            <Compass className="w-3 h-3" />
+            <span>Dead-Reckoning</span>
+          </button>
+
           <div className="flex items-center space-x-1.5 px-2.5 py-1 rounded-full bg-sage-50 text-sage-700 border border-sage-200">
             <span className="w-2 h-2 rounded-full bg-sage-600"></span>
             <span>Normal ({vehicles.filter(v => v.status === 'Normal').length})</span>
@@ -101,7 +158,7 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
       </div>
 
       {/* Map Container */}
-      <div className="h-[460px] w-full rounded-2xl overflow-hidden relative border border-editorial-border-subtle shadow-inner-soft">
+      <div className="h-[480px] w-full rounded-2xl overflow-hidden relative border border-editorial-border-subtle shadow-inner-soft">
         <MapContainer
           center={mapCenter}
           zoom={5}
@@ -116,15 +173,89 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
 
           <MapRecenter center={mapCenter} />
 
-          {vehicles.map((vehicle) => {
+          {/* Authorized Logistics Corridor Geofence Polylines */}
+          {showCorridors &&
+            CORRIDOR_GEOFENCES.map((corridor) => (
+              <Polyline
+                key={corridor.id}
+                positions={corridor.waypoints}
+                pathOptions={{
+                  color: '#5F737E',
+                  weight: 3,
+                  opacity: 0.35,
+                  dashArray: '8, 6',
+                }}
+              >
+                <Tooltip sticky>{corridor.name} (±{corridor.maxDeviationKm} km buffer)</Tooltip>
+              </Polyline>
+            ))}
+
+          {trailAnalyses.map(({ vehicle, analysis }) => {
             const isSelected = vehicle.id === selectedVehicleId;
             const isJammed = vehicle.status === 'Jammed';
             const isSpoofed = vehicle.status === 'Spoofed';
             const lat = vehicle.current_telemetry.location.latitude;
             const lng = vehicle.current_telemetry.location.longitude;
+            const trailColor = isJammed ? '#C2593F' : isSpoofed ? '#C88332' : '#43654C';
 
             return (
               <React.Fragment key={vehicle.id}>
+                {/* Reported GNSS Breadcrumb Trail */}
+                {showTrails && analysis.reportedTrail.length > 1 && (
+                  <Polyline
+                    positions={analysis.reportedTrail}
+                    pathOptions={{
+                      color: trailColor,
+                      weight: isSelected ? 3.5 : 2,
+                      opacity: isSelected ? 0.85 : 0.5,
+                      dashArray: isSpoofed || isJammed ? '4, 6' : undefined,
+                    }}
+                  />
+                )}
+
+                {/* Physical Dead-Reckoning Estimate & Divergence Vector for Compromised Assets */}
+                {showDeadReckoning && (isJammed || isSpoofed) && (
+                  <>
+                    {analysis.deadReckonedTrail.length > 1 && (
+                      <Polyline
+                        positions={analysis.deadReckonedTrail}
+                        pathOptions={{
+                          color: '#43654C',
+                          weight: 2.5,
+                          opacity: 0.75,
+                        }}
+                      />
+                    )}
+                    <Polyline
+                      positions={[analysis.deadReckonedPosition, [lat, lng]]}
+                      pathOptions={{
+                        color: isJammed ? '#C2593F' : '#C88332',
+                        weight: 2,
+                        opacity: 0.9,
+                        dashArray: '3, 5',
+                      }}
+                    >
+                      <Tooltip sticky>
+                        {vehicle.id} GNSS vs Physical Divergence: {analysis.divergenceKm} km
+                      </Tooltip>
+                    </Polyline>
+                    <CircleMarker
+                      center={analysis.deadReckonedPosition}
+                      radius={7}
+                      pathOptions={{
+                        color: '#23211E',
+                        fillColor: '#43654C',
+                        fillOpacity: 0.95,
+                        weight: 2,
+                      }}
+                    >
+                      <Tooltip>
+                        Physical Dead-Reckoned Est. ({vehicle.id}) — {analysis.divergenceKm} km from GNSS fix
+                      </Tooltip>
+                    </CircleMarker>
+                  </>
+                )}
+
                 {/* Warning Pulse Radius Ring for Anomalies */}
                 {(isJammed || isSpoofed) && (
                   <CircleMarker
@@ -148,7 +279,7 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                   }}
                 >
                   <Popup className="editorial-map-popup">
-                    <div className="p-1 min-w-[220px]">
+                    <div className="p-1 min-w-[240px]">
                       <div className="flex items-center justify-between mb-2">
                         <span className="font-serif font-bold text-sm text-editorial-ink">
                           {vehicle.name}
@@ -182,6 +313,22 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                           </span>
                         </div>
                         <div className="flex justify-between">
+                          <span className="text-editorial-ink-muted">Corridor Offset:</span>
+                          <span className={`font-mono font-bold ${
+                            analysis.isGeofenceBreached ? 'text-terracotta-700' : 'text-sage-700'
+                          }`}>
+                            {analysis.corridorDeviationKm} km {analysis.isGeofenceBreached ? '(BREACH)' : '(OK)'}
+                          </span>
+                        </div>
+                        {(isJammed || isSpoofed) && (
+                          <div className="flex justify-between">
+                            <span className="text-editorial-ink-muted">DR Divergence:</span>
+                            <span className="font-mono font-bold text-ochre-800">
+                              {analysis.divergenceKm} km
+                            </span>
+                          </div>
+                        )}
+                        <div className="flex justify-between">
                           <span className="text-editorial-ink-muted">Driver:</span>
                           <span>{vehicle.driver_name}</span>
                         </div>
@@ -202,11 +349,21 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
           })}
         </MapContainer>
 
-        {/* Anomaly Quick Alert Overlay Tag */}
-        {anomalyCount > 0 && (
-          <div className="absolute top-3 right-3 z-[1000] bg-editorial-surface/90 backdrop-blur-md px-3 py-1.5 rounded-2xl border border-terracotta-200 shadow-soft-md text-xs flex items-center space-x-2 text-terracotta-800">
-            <span className="w-2 h-2 rounded-full bg-terracotta-600 animate-ping"></span>
-            <span className="font-semibold">{anomalyCount} Active Cyber-Physical Threat{anomalyCount > 1 ? 's' : ''}</span>
+        {/* Anomaly & Geofence Alert Overlay Tag */}
+        {(anomalyCount > 0 || geofenceBreachCount > 0) && (
+          <div className="absolute top-3 right-3 z-[1000] flex flex-col items-end gap-1.5">
+            {anomalyCount > 0 && (
+              <div className="bg-editorial-surface/90 backdrop-blur-md px-3 py-1.5 rounded-2xl border border-terracotta-200 shadow-soft-md text-xs flex items-center space-x-2 text-terracotta-800">
+                <span className="w-2 h-2 rounded-full bg-terracotta-600 animate-ping"></span>
+                <span className="font-semibold">{anomalyCount} Active Cyber-Physical Threat{anomalyCount > 1 ? 's' : ''}</span>
+              </div>
+            )}
+            {geofenceBreachCount > 0 && (
+              <div className="bg-editorial-surface/90 backdrop-blur-md px-3 py-1 rounded-2xl border border-ochre-300 shadow-soft-sm text-[11px] flex items-center space-x-1.5 text-ochre-800 font-semibold">
+                <ShieldAlert className="w-3.5 h-3.5 text-ochre-700" />
+                <span>{geofenceBreachCount} Corridor Geofence Breach{geofenceBreachCount > 1 ? 'es' : ''}</span>
+              </div>
+            )}
           </div>
         )}
       </div>
