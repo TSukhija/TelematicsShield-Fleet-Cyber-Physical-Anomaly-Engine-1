@@ -9,6 +9,7 @@ import {
   SavedSessionRecord,
   DetectionThresholds,
   CustomTelemetryInjection,
+  CaseStatus,
 } from '../types/telematics';
 import { INITIAL_VEHICLES } from '../data/initialVehicles';
 import {
@@ -542,23 +543,96 @@ export function useTelematicsStream() {
     setSimulation((prev) => ({ ...prev, interval_ms: ms }));
   }, []);
 
-  const acknowledgeAlert = useCallback((alertId: string) => {
-    setAlerts((prev) =>
-      prev.map((a) => (a.id === alertId ? { ...a, is_acknowledged: true } : a))
-    );
-    setReplaySession((prevSession) => {
-      if (!prevSession) return prevSession;
-      return {
-        ...prevSession,
-        frames: prevSession.frames.map((frame) => ({
-          ...frame,
-          alerts: frame.alerts.map((a) =>
-            a.id === alertId ? { ...a, is_acknowledged: true } : a
-          ),
-        })),
+  const updateAlertList = useCallback(
+    (updater: (list: IncidentAlert[]) => IncidentAlert[]) => {
+      setAlerts(updater);
+      setReplaySession((prevSession) => {
+        if (!prevSession) return prevSession;
+        return {
+          ...prevSession,
+          frames: prevSession.frames.map((frame) => ({
+            ...frame,
+            alerts: updater(frame.alerts),
+          })),
+        };
+      });
+    },
+    []
+  );
+
+  const acknowledgeAlert = useCallback(
+    (alertId: string) => {
+      updateAlertList((prev) =>
+        prev.map((a) =>
+          a.id === alertId
+            ? {
+                ...a,
+                is_acknowledged: true,
+                case_status: a.case_status && a.case_status !== 'Open' ? a.case_status : 'Investigating',
+              }
+            : a
+        )
+      );
+    },
+    [updateAlertList]
+  );
+
+  const updateAlertCaseStatus = useCallback(
+    (alertId: string, caseStatus: CaseStatus) => {
+      updateAlertList((prev) =>
+        prev.map((a) =>
+          a.id === alertId
+            ? {
+                ...a,
+                case_status: caseStatus,
+                is_acknowledged: caseStatus !== 'Open',
+              }
+            : a
+        )
+      );
+    },
+    [updateAlertList]
+  );
+
+  const toggleAlertSopStep = useCallback(
+    (alertId: string, sopIndex: number) => {
+      updateAlertList((prev) =>
+        prev.map((a) => {
+          if (a.id !== alertId) return a;
+          const existing = a.completed_sops ?? [];
+          const nextSops = existing.includes(sopIndex)
+            ? existing.filter((i) => i !== sopIndex)
+            : [...existing, sopIndex];
+          return { ...a, completed_sops: nextSops };
+        })
+      );
+    },
+    [updateAlertList]
+  );
+
+  const addAlertDispatcherNote = useCallback(
+    (alertId: string, text: string, author = 'SOC Dispatcher') => {
+      const trimmed = text.trim();
+      if (!trimmed) return;
+      const newNote = {
+        id: `note_${Date.now()}`,
+        timestamp_utc: new Date().toISOString(),
+        author,
+        text: trimmed,
       };
-    });
-  }, []);
+      updateAlertList((prev) =>
+        prev.map((a) =>
+          a.id === alertId
+            ? {
+                ...a,
+                dispatcher_notes: [...(a.dispatcher_notes ?? []), newNote],
+              }
+            : a
+        )
+      );
+    },
+    [updateAlertList]
+  );
 
   const importTelemetryFile = useCallback(
     (fileName: string, content: string) => {
@@ -758,6 +832,9 @@ export function useTelematicsStream() {
     toggleStreaming,
     setIntervalSpeed,
     acknowledgeAlert,
+    updateAlertCaseStatus,
+    toggleAlertSopStep,
+    addAlertDispatcherNote,
     thresholds,
     setThresholds,
     resetThresholds,

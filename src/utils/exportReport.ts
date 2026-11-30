@@ -1,5 +1,6 @@
 import { Vehicle, IncidentAlert } from '../types/telematics';
 import { LLMTriageResult } from '../services/llmTriaging';
+import { analyzeVehicleTrails } from './geofences';
 
 export function exportVehicleIncidentReportCsv(
   vehicle: Vehicle,
@@ -101,4 +102,155 @@ export function exportFleetSummaryJson(vehicles: Vehicle[], alerts: IncidentAler
   document.body.appendChild(link);
   link.click();
   document.body.removeChild(link);
+}
+
+function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+export function exportVehiclePrintableDossier(
+  vehicle: Vehicle,
+  alert?: IncidentAlert,
+  llmBriefing?: LLMTriageResult | null
+) {
+  const trailAnalysis = analyzeVehicleTrails(vehicle);
+  const recentPackets = vehicle.history.slice(-15);
+  const generatedAt = new Date().toISOString();
+  const completedSops = new Set(alert?.completed_sops ?? []);
+
+  const sopRows = (alert?.sop_actions ?? llmBriefing?.recommended_sop ?? [])
+    .map((sop, idx) => {
+      const done = completedSops.has(idx);
+      return `<li><span class="badge ${done ? 'badge-ok' : 'badge-warn'}">${done ? 'DONE' : 'PENDING'}</span> ${escapeHtml(sop)}</li>`;
+    })
+    .join('');
+
+  const noteRows = (alert?.dispatcher_notes ?? [])
+    .map(
+      (n) =>
+        `<li><strong>${escapeHtml(n.author)}</strong> (${escapeHtml(new Date(n.timestamp_utc).toLocaleString())}): ${escapeHtml(n.text)}</li>`
+    )
+    .join('');
+
+  const packetRows = recentPackets
+    .map(
+      (p) => `
+      <tr>
+        <td>${escapeHtml(new Date(p.timestamp_utc).toLocaleTimeString())}</td>
+        <td>${p.engine.wheel_speed_kmh.toFixed(1)}</td>
+        <td>${p.engine.speed_gps_kmh.toFixed(1)}</td>
+        <td>${p.calculated_speed_delta_kmh.toFixed(1)}</td>
+        <td>${p.location.hdop.toFixed(1)}</td>
+        <td>${p.location.satellites_visible}</td>
+        <td>${p.device.external_power_volts.toFixed(1)}V</td>
+        <td>${p.anomaly_risk_score}</td>
+      </tr>`
+    )
+    .join('');
+
+  const html = `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>TelematicsShield Forensic Dossier — ${escapeHtml(vehicle.id)}</title>
+  <style>
+    body { font-family: Georgia, serif; background: #FAF8F5; color: #23211E; margin: 32px; line-height: 1.5; }
+    h1, h2, h3 { margin: 0 0 8px 0; }
+    .mono { font-family: 'Courier New', monospace; font-size: 12px; }
+    .meta { color: #544E48; font-size: 13px; margin-bottom: 20px; }
+    .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-bottom: 20px; }
+    .card { background: #FFFFFF; border: 1px solid #E2DDD4; border-radius: 14px; padding: 12px 14px; }
+    .label { font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em; color: #78716A; font-family: sans-serif; }
+    .val { font-size: 18px; font-weight: bold; margin-top: 4px; }
+    .section { background: #FFFFFF; border: 1px solid #E2DDD4; border-radius: 14px; padding: 16px; margin-bottom: 16px; }
+    .badge { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 10px; font-family: sans-serif; font-weight: bold; }
+    .badge-ok { background: #EBF2ED; color: #43654C; }
+    .badge-warn { background: #FDF1EC; color: #C2593F; }
+    table { width: 100%; border-collapse: collapse; font-family: 'Courier New', monospace; font-size: 11px; margin-top: 8px; }
+    th, td { border-bottom: 1px solid #EAE5DC; padding: 6px 8px; text-align: left; }
+    th { background: #F5F2EC; font-family: sans-serif; font-size: 10px; text-transform: uppercase; }
+    @media print { body { margin: 16px; background: #FFFFFF; } .no-print { display: none; } }
+  </style>
+</head>
+<body>
+  <div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:16px;">
+    <div>
+      <h1>TelematicsShield Forensic Evidence Dossier</h1>
+      <div class="meta">Generated: ${escapeHtml(generatedAt)} • Vehicle: <strong>${escapeHtml(vehicle.name)}</strong> (${escapeHtml(vehicle.id)}) • VIN: <span class="mono">${escapeHtml(vehicle.vin)}</span></div>
+    </div>
+    <button class="no-print" onclick="window.print()" style="padding:8px 14px;border-radius:10px;border:1px solid #23211E;background:#23211E;color:#FAF8F5;cursor:pointer;font-weight:bold;">Print / Save PDF</button>
+  </div>
+
+  <div class="grid">
+    <div class="card"><div class="label">Asset Status & Case</div><div class="val">${escapeHtml(vehicle.status)} (${escapeHtml(alert?.case_status ?? 'Open')})</div></div>
+    <div class="card"><div class="label">Cargo Exposure</div><div class="val">$${vehicle.cargo_value_usd.toLocaleString()}</div><div class="meta" style="margin:2px 0 0">${escapeHtml(vehicle.cargo_type)}</div></div>
+    <div class="card"><div class="label">Geospatial Integrity</div><div class="val">${trailAnalysis.divergenceKm} km Divergence</div><div class="meta" style="margin:2px 0 0">Corridor Offset: ${trailAnalysis.corridorDeviationKm} km</div></div>
+  </div>
+
+  ${
+    alert
+      ? `<div class="section">
+          <h3>Incident Summary: ${escapeHtml(alert.threat_type)}</h3>
+          <p><strong>${escapeHtml(alert.headline)}</strong></p>
+          <p>${escapeHtml(alert.physical_evidence)}</p>
+          <div class="mono">${escapeHtml(alert.kinematic_delta)}</div>
+        </div>`
+      : ''
+  }
+
+  ${
+    llmBriefing
+      ? `<div class="section">
+          <h3>AI Threat Intelligence (${escapeHtml(llmBriefing.source)})</h3>
+          <p><strong>Classification:</strong> ${escapeHtml(llmBriefing.threat_classification)}</p>
+          <p>${escapeHtml(llmBriefing.kinematic_explanation)}</p>
+          <p><strong>Regulatory Impact:</strong> ${escapeHtml(llmBriefing.regulatory_impact)}</p>
+        </div>`
+      : ''
+  }
+
+  ${
+    sopRows || noteRows
+      ? `<div class="section">
+          <h3>Dispatcher SOP & Case Audit Log</h3>
+          ${sopRows ? `<ul>${sopRows}</ul>` : ''}
+          ${noteRows ? `<h4>Operator Notes</h4><ul>${noteRows}</ul>` : '<p class="meta">No dispatcher notes recorded yet.</p>'}
+        </div>`
+      : ''
+  }
+
+  <div class="section">
+    <h3>Telemetry Forensic Trace (Last ${recentPackets.length} Packets)</h3>
+    <table>
+      <thead>
+        <tr><th>Time</th><th>Wheel km/h</th><th>GNSS km/h</th><th>Delta</th><th>HDOP</th><th>Sats</th><th>Bus V</th><th>Risk</th></tr>
+      </thead>
+      <tbody>${packetRows}</tbody>
+    </table>
+  </div>
+  <script>setTimeout(function(){ window.print(); }, 250);</script>
+</body>
+</html>`;
+
+  const win = window.open('', '_blank', 'noopener,noreferrer');
+  if (win) {
+    win.document.open();
+    win.document.write(html);
+    win.document.close();
+  } else {
+    const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `forensic_dossier_${vehicle.id.toLowerCase()}_${Date.now()}.html`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  }
 }

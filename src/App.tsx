@@ -29,6 +29,9 @@ export function App() {
     toggleStreaming,
     setIntervalSpeed,
     acknowledgeAlert,
+    updateAlertCaseStatus,
+    toggleAlertSopStep,
+    addAlertDispatcherNote,
     thresholds,
     setThresholds,
     resetThresholds,
@@ -227,6 +230,9 @@ export function App() {
                 vehicles={vehicles}
                 onSelectVehicle={handleSelectVehicle}
                 onAcknowledgeAlert={acknowledgeAlert}
+                onUpdateCaseStatus={updateAlertCaseStatus}
+                onToggleSopStep={toggleAlertSopStep}
+                onAddDispatcherNote={addAlertDispatcherNote}
               />
             )}
           </>

@@ -9,7 +9,8 @@ import {
   Cpu, 
   CheckCircle, 
   RotateCw,
-  Sparkles
+  Sparkles,
+  Printer
 } from 'lucide-react';
 import { 
   ResponsiveContainer, 
@@ -22,7 +23,10 @@ import {
   CartesianGrid
 } from 'recharts';
 import { generateThreatBriefing, LLMTriageResult } from '../../services/llmTriaging';
-import { exportVehicleIncidentReportCsv } from '../../utils/exportReport';
+import {
+  exportVehicleIncidentReportCsv,
+  exportVehiclePrintableDossier,
+} from '../../utils/exportReport';
 
 interface ForensicInspectorModalProps {
   vehicle: Vehicle | null;
@@ -110,6 +114,14 @@ export const ForensicInspectorModal: React.FC<ForensicInspectorModalProps> = ({
           </div>
 
           <div className="flex items-center space-x-2">
+            <button
+              onClick={() => exportVehiclePrintableDossier(vehicle, latestAlert, llmResult)}
+              className="flex items-center space-x-1.5 bg-editorial-ink hover:opacity-90 text-editorial-surface px-3.5 py-2 rounded-2xl text-xs font-semibold shadow-soft-xs transition-opacity"
+              title="Open Printable / PDF Forensic Compliance Dossier"
+            >
+              <Printer className="w-3.5 h-3.5" />
+              <span>Print / PDF Dossier</span>
+            </button>
             <button
               onClick={() => exportVehicleIncidentReportCsv(vehicle, latestAlert, llmResult)}
               className="flex items-center space-x-1.5 bg-editorial-surface hover:bg-editorial-surface-warm text-editorial-ink border border-editorial-border px-3.5 py-2 rounded-2xl text-xs font-semibold shadow-soft-xs transition-colors"
